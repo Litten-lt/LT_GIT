@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172822">
+  <title>跳棋 · 知木棋牌室</title>
+  <link rel="stylesheet" href="./checkers.css">
+  <script type="module" src="./checkers.js"></script>
+</head>
+<body>
+  <main>
+    <header><a href="./chess.html">← 棋牌室</a><h1>跳棋</h1><button id="score" hidden>积分</button><p id="status" role="status">正在加载棋盘…</p></header>
+    <ul id="seats" aria-label="玩家与累计积分"></ul>
+    <div class="play-area">
+      <div class="board-stage">
+        <section id="board" aria-label="跳棋棋盘"></section>
+      </div>
+      <div class="controls">
+        <button id="stop" disabled aria-label="过，结束回合">过</button>
+        <button id="next" hidden>下一局</button>
+      </div>
+    </div>
+  </main>
+  <dialog id="standings" aria-labelledby="standings-title">
+    <h2 id="standings-title">积分</h2>
+    <table>
+      <thead><tr><th scope="col">玩家</th><th scope="col">名次</th><th scope="col">未进终点</th><th scope="col">本局</th><th scope="col">累计</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <form method="dialog"><button>关闭</button></form>
+  </dialog>
+</body>
+</html>

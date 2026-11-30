@@ -3,11 +3,14 @@ import {promisify} from 'node:util'
 import {digest} from './auth.js'
 import * as mahjong from './mahjong.js'
 import * as hongjian from './hongjian.js'
+import * as checkers from './checkers.js'
 
 const rules = ['红中麻将', '长沙麻将']
 const hongjianRule = rules.length
-const engineFor = rule => rule === hongjianRule ? hongjian : mahjong
-const capacity = 4
+const checkersRules = [2, 3, 4, 6].map(size => size + ' 人跳棋')
+const checkersOffset = hongjianRule + 1
+const checkersSize = rule => [2, 3, 4, 6][rule-checkersOffset]
+const engineFor = rule => checkersSize(rule) ? checkers : rule === hongjianRule ? hongjian : mahjong
 const cookieName = 'zhimu_chess'
 const derive = promisify(scrypt)
 const fail = (status, message) => { throw Object.assign(new Error(message), {status}) }
@@ -57,7 +60,7 @@ export function registerChess(router, db, {basePath, secureCookies}) {
     db.prepare("DELETE FROM chess_players WHERE id LIKE 'bot-%' AND NOT EXISTS (SELECT 1 FROM chess_seats WHERE player_id=chess_players.id)").run()
   })
   const roomCredential = db.prepare('SELECT salt, hash FROM chess_room_passwords WHERE room_id=?')
-  const roomExists = db.prepare('SELECT 1 FROM chess_rooms WHERE id=?')
+  const roomExists = db.prepare('SELECT rule FROM chess_rooms WHERE id=?')
   const touchSeat = db.prepare("UPDATE chess_seats SET seen_at=unixepoch() WHERE room_id=? AND player_id=? AND player_id NOT LIKE 'bot-%'")
   const findPlayer = req => {
     const token = (req.headers.cookie || '').split(';').map(cookie => cookie.trim())
@@ -144,7 +147,8 @@ export function registerChess(router, db, {basePath, secureCookies}) {
         const name = typeof req.body?.name === 'string' ? req.body.name.trim() : ''
         const {game, rule: selectedRule} = req.body ?? {}
         const rule = game === 'mahjong' ? rules.indexOf(selectedRule) :
-          game === 'hongjian' && selectedRule === '会同红尖' ? hongjianRule : -1
+          game === 'hongjian' && selectedRule === '会同红尖' ? hongjianRule :
+          game === 'checkers' && checkersRules.includes(selectedRule) ? checkersOffset + checkersRules.indexOf(selectedRule) : -1
         if (!name || name.length > 30 || rule < 0) fail(400, '请填写房名并选择玩法')
         if (db.prepare('SELECT count(*) AS count FROM chess_rooms').get().count >= 100) fail(429, '大厅房间已达上限，请稍后再试')
         const roomId = randomUUID()
@@ -154,9 +158,10 @@ export function registerChess(router, db, {basePath, secureCookies}) {
         return {token, roomId}
       }
       const roomId = req.params.id
-      if (!roomExists.get(roomId)) fail(404, '房间已经关闭')
+      const room = roomExists.get(roomId)
+      if (!room) fail(404, '房间已经关闭')
       if (matchRecord.get(roomId)?.active) fail(409, '房间正在对局')
-      if (db.prepare('SELECT count(*) AS count FROM chess_seats WHERE room_id=?').get(roomId).count >= capacity) fail(409, '房间已满')
+      if (db.prepare('SELECT count(*) AS count FROM chess_seats WHERE room_id=?').get(roomId).count >= (checkersSize(room.rule) ?? 4)) fail(409, '房间已满')
       if (roomCredential.get(roomId)) {
         if (password === undefined || password === '') fail(401, '此房间需要密码')
         if (!passwordMatches) fail(403, '房间密码不正确')
@@ -181,9 +186,9 @@ export function registerChess(router, db, {basePath, secureCookies}) {
         SELECT r.id, r.name, r.rule, count(*) AS players
         FROM chess_rooms r JOIN chess_seats s ON s.room_id=r.id
         GROUP BY r.id ORDER BY r.rowid DESC
-      `).all().map(room => ({...room, game: room.rule === hongjianRule ? '红尖' : '麻将',
-        ruleId: room.rule, rule: room.rule === hongjianRule ? '会同红尖' : rules[room.rule],
-        capacity}))
+      `).all().map(room => ({...room, game: checkersSize(room.rule) ? '跳棋' : room.rule === hongjianRule ? '红尖' : '麻将',
+        ruleId: room.rule, rule: checkersRules[room.rule-checkersOffset] ?? (room.rule === hongjianRule ? '会同红尖' : rules[room.rule]),
+        capacity: checkersSize(room.rule) ?? 4}))
       const roomId = seatOf(playerId)
       const name = playerId ? db.prepare('SELECT name FROM chess_names WHERE player_id=?').get(playerId)?.name ?? '' : ''
       const owner = roomId ? ownerOf.get(roomId).player_id : null
@@ -202,7 +207,7 @@ export function registerChess(router, db, {basePath, secureCookies}) {
           ...(isOwner && room.id === roomId ? {id: member.player_id} : {})
         }))
       }
-      return {rooms, rules, roomId, name, playerNumber: playerId?.slice(0, 8) ?? null, isOwner}
+      return {rooms, rules, checkersRules, roomId, name, playerNumber: playerId?.slice(0, 8) ?? null, isOwner}
     }).immediate()
     res.json(result)
   })
@@ -226,10 +231,11 @@ export function registerChess(router, db, {basePath, secureCookies}) {
       gameRoom(roomId, playerId)
       const record = matchRecord.get(roomId)
       const rule = db.prepare('SELECT rule FROM chess_rooms WHERE id=?').get(roomId).rule
+      const capacity = checkersSize(rule) ?? 4
       const {advance, play, tableView} = engineFor(rule)
       if (action === 'bot' || action === 'start') {
         if (ownerOf.get(roomId)?.player_id !== playerId) fail(403, '只有房主可以操作')
-        if (rule !== 0 && rule !== hongjianRule) fail(409, '该玩法暂未开放')
+        if (rule !== 0 && rule !== hongjianRule && !checkersSize(rule)) fail(409, '该玩法暂未开放')
         const members = roomMembers.all(roomId)
         if (action === 'start' && record?.active) return tableView(JSON.parse(record.state), playerId)
         if (record?.active) fail(409, '对局已经开始')
@@ -237,18 +243,19 @@ export function registerChess(router, db, {basePath, secureCookies}) {
           if (members.length >= capacity) fail(409, '房间已满')
           const id = 'bot-' + randomUUID()
           const names = new Set(members.map(member => member.name))
-          const label = ['机器人 1', '机器人 2', '机器人 3'].find(name => !names.has(name)) ?? '机器人'
+          const label = Array.from({length: capacity-1}, (_, i) => '机器人 ' + (i+1)).find(name => !names.has(name)) ?? '机器人'
           db.prepare('INSERT INTO chess_players VALUES (?, ?, unixepoch()+604800)').run(id, digest(id))
           db.prepare('INSERT INTO chess_names VALUES (?, ?)').run(id, label)
           sit.run(id, roomId)
           return {ok: true}
         }
-        if (members.length !== capacity) fail(409, '需要四人入座才可开局')
+        if (members.length !== capacity) fail(409, checkersSize(rule) ? '需要 ' + capacity + ' 人入座才可开局' : '需要四人入座才可开局')
         const players = members.map(member => ({
           id: member.player_id, name: member.name ?? member.player_id.slice(0, 8), bot: isBot(member.player_id)
         }))
         const previous = record ? JSON.parse(record.state) : undefined
-        const match = rule === hongjianRule ? hongjian.newMatch(players, previous) :
+        const match = checkersSize(rule) ? checkers.newMatch(players, previous) :
+          rule === hongjianRule ? hongjian.newMatch(players, previous) :
           mahjong.newMatch(players, undefined, undefined, previous)
         save(roomId, match)
         return tableView(match, playerId)

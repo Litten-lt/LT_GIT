@@ -35,7 +35,7 @@
     <form id="create-room">
       <h2 id="create-title">创建房间</h2>
       <label>房间名称<input name="name" required maxlength="30" autofocus></label>
-      <label>牌类<select name="game"><option value="mahjong">麻将</option><option value="hongjian">红尖</option></select></label>
+      <label>游戏<select name="game"><option value="mahjong">麻将</option><option value="hongjian">红尖</option><option value="checkers">跳棋</option></select></label>
       <label>玩法<select name="rule" required></select></label>
       <label class="room-password-toggle"><input id="require-room-password" type="checkbox" aria-controls="create-password"> 设置房间密码</label>
       <label id="create-password" hidden>房间密码<input name="password" type="password" required disabled maxlength="64" autocomplete="new-password" value="123456"></label>
